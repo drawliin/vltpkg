@@ -465,8 +465,10 @@ t.test('git operations', async t => {
   t.test(
     'in git repo - dirty working directory with other changes',
     async t => {
-      await t.rejects(
-        run(t, ['patch'], {}, undefined, {
+      const conf = new MockConfig(['patch'], {})
+      const cmd = await mockCommand(t, {
+        '@vltpkg/git': {
+          ...mockGit,
           is: async () => true,
           isClean: async () => false,
           spawn: async (args: string[]) => {
@@ -479,17 +481,19 @@ t.test('git operations', async t => {
             }
             return { stdout: '', stderr: '', status: 0 }
           },
-        }),
-        {
-          message:
-            'Git working directory not clean. Please commit or stash your changes first.',
+        },
+      })
+      await t.rejects(cmd.command(conf as unknown as LoadedConfig), {
+        message:
+          'Git working directory not clean. Please commit or stash your changes first.',
+        cause: {
           cause: {
-            cause: {
-              found: ['other-file.js'],
-            },
+            found: ['other-file.js'],
           },
         },
-      )
+      })
+      // the failed run leaves package.json as it was
+      t.strictSame(conf.writtenManifests, [])
     },
   )
 

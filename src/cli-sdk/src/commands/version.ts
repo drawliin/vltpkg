@@ -135,10 +135,6 @@ const version = async (
     )
   }
 
-  // Update the manifest
-  manifest.version = newVersion
-  conf.options.packageJson.write(manifestDir, manifest)
-
   const result: CommandResultSingle = {
     name: manifest.name,
     oldVersion,
@@ -147,11 +143,13 @@ const version = async (
   }
 
   // Handle git operations if we're in a git repository
-  if (
+  const inGitRepo =
     (commit || tag) &&
     (await isGit({ cwd: conf.options.projectRoot }))
-  ) {
-    // Check for uncommitted changes (excluding package.json since we just modified it)
+  if (inGitRepo) {
+    // Check for uncommitted changes before the bump is written, so a
+    // failure leaves package.json as it was (package.json is excluded,
+    // any change to it is committed with the bump)
     if (!(await isClean({ cwd: conf.options.projectRoot }))) {
       try {
         // Check if there are changes other than package.json
@@ -184,7 +182,13 @@ const version = async (
         )
       }
     }
+  }
 
+  // Update the manifest
+  manifest.version = newVersion
+  conf.options.packageJson.write(manifestDir, manifest)
+
+  if (inGitRepo) {
     if (commit) {
       try {
         // Stage package.json
