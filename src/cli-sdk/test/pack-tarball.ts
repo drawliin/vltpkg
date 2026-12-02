@@ -1854,3 +1854,95 @@ t.test('default excludes apply at any depth, like npm', async t => {
     'package.json',
   ])
 })
+
+t.test('main, browser and bin files are always packed', async t => {
+  const tree = () => ({
+    lib: { 'index.js': 'x' },
+    dist: { 'm.js': 'x', 'other.js': 'x' },
+    bin: { 'cli.js': 'x', 'other.js': 'x' },
+    tools: { nested: { 't.js': 'x', 'other.js': 'x' } },
+    src: { 'b.js': 'x' },
+  })
+  const dir = t.testdir({
+    listed: tree(),
+    ignored: { ...tree(), '.npmignore': 'bin\ndist\n' },
+  })
+  // package dir, manifest fields, expected files, dir entries that must
+  // not be packed
+  const cases: [string, object, string[], string[]][] = [
+    [
+      'listed',
+      {
+        files: ['lib'],
+        main: 'dist/m.js',
+        browser: 'src/b.js',
+        bin: { a: 'bin/cli.js', b: 'tools/nested/t.js' },
+      },
+      [
+        'bin/cli.js',
+        'dist/m.js',
+        'lib/index.js',
+        'src/b.js',
+        'tools/nested/t.js',
+      ],
+      [],
+    ],
+    // an empty `files` and a `!` entry do not drop them either
+    ['listed', { files: [], main: './dist/m.js' }, ['dist/m.js'], []],
+    [
+      'listed',
+      { files: ['dist', '!dist/m.js'], main: '/dist/m.js' },
+      ['dist/m.js', 'dist/other.js'],
+      [],
+    ],
+    // ignored siblings stay out
+    [
+      'ignored',
+      { main: 'dist/m.js', bin: { a: 'bin/cli.js' } },
+      [
+        'bin/cli.js',
+        'dist/m.js',
+        'lib/index.js',
+        'src/b.js',
+        'tools/nested/other.js',
+        'tools/nested/t.js',
+      ],
+      [],
+    ],
+    // a dir, a missing file and a `browser` map add nothing, like npm
+    [
+      'listed',
+      {
+        files: ['lib'],
+        main: 'dist',
+        browser: { './lib/index.js': './src/b.js' },
+        bin: { a: 'bin/nope.js' },
+      },
+      ['lib/index.js'],
+      ['package/dist/', 'package/bin/', 'package/src/'],
+    ],
+  ]
+  for (const [pkg, fields, expected, absentDirs] of cases) {
+    const manifest = {
+      name: 'entry-pkg',
+      version: '1.0.0',
+      ...fields,
+    }
+    const packDir = resolve(dir, pkg)
+    const result = await packTarball(
+      manifest,
+      packDir,
+      createMockConfig(packDir),
+    )
+    const name = JSON.stringify(fields)
+    t.strictSame(
+      result.files.sort(),
+      ['package.json', ...expected].sort(),
+      name,
+    )
+    const entries = await tarEntries(result.tarballData)
+    for (const absent of absentDirs) {
+      t.notOk(entries.includes(absent), `${name}: no ${absent} entry`)
+    }
+  }
+})

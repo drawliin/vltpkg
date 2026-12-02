@@ -219,7 +219,8 @@ const readIgnoreFile = (
  *
  * Regardless of mode, always-excluded files (lockfiles, .git, node_modules,
  * .npmrc, vlt.json, etc.) are excluded and always-included files (package.json,
- * README, LICENSE, etc.) are included.
+ * README, LICENSE, etc.) are included. The `main`, `browser` and `bin` files
+ * are always included too, like npm does.
  */
 export const buildPackFilter = (
   manifest: NormalizedManifest,
@@ -227,6 +228,7 @@ export const buildPackFilter = (
 ): ((path: string, entry: Stats | ReadEntry) => boolean) => {
   const manifestWithFiles = manifest as NormalizedManifest & {
     files?: string[]
+    browser?: unknown
   }
   const hasFilesField =
     Array.isArray(manifestWithFiles.files) &&
@@ -274,6 +276,32 @@ export const buildPackFilter = (
     }
   }
 
+  const isFile = (file: string): boolean => {
+    try {
+      return statSync(join(packDir, file)).isFile()
+    } catch {
+      return false
+    }
+  }
+
+  // the `main`, `browser` and `bin` files are packed whatever `files` or
+  // the ignore files say, like npm does. their parent dirs are listed as
+  // well, so the walk gets to them
+  const required = new Set<string>()
+  for (const entry of [
+    manifest.main,
+    manifestWithFiles.browser,
+    ...Object.values(manifest.bin ?? {}),
+  ]) {
+    if (typeof entry !== 'string') continue
+    const file = entry.replace(/^\.?\//, '')
+    if (!isFile(file)) continue
+    const parts = file.split('/')
+    for (let i = 1; i <= parts.length; i++) {
+      required.add(parts.slice(0, i).join('/'))
+    }
+  }
+
   return (path, entry) => {
     const normalizedPath = path.replace(/^\.\//, '')
 
@@ -287,6 +315,10 @@ export const buildPackFilter = (
       )
     ) {
       return false
+    }
+
+    if (required.has(normalizedPath)) {
+      return true
     }
 
     if (
